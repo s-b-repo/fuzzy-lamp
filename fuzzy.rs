@@ -6,10 +6,18 @@ async fn forward_request(req: HttpRequest, body: web::Bytes, client: web::Data<A
     // Extract the forward URL (you might want to modify this based on your routing logic)
     let forward_url = format!("https://your_target_server.com{}", req.uri());
 
+    // Convert actix headers into reqwest headers (distinct types)
+    let mut fwd_headers = reqwest::header::HeaderMap::new();
+    for (key, value) in req.headers().iter() {
+        let Ok(name) = reqwest::header::HeaderName::from_bytes(key.as_str().as_bytes()) else { continue };
+        let Ok(val) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) else { continue };
+        fwd_headers.insert(name, val);
+    }
+
     // Create the request builder and forward the headers and body
-    let mut request_builder = client
+    let request_builder = client
         .request(req.method().clone(), &forward_url)
-        .headers(req.headers().clone());
+        .headers(fwd_headers);
 
     // Forward the body if present
     let request = if !body.is_empty() {
@@ -20,13 +28,19 @@ async fn forward_request(req: HttpRequest, body: web::Bytes, client: web::Data<A
 
     // Send the request and await the response
     match request.send().await {
-        Ok(mut response) => {
+        Ok(response) => {
             // Convert the response back to actix-web HttpResponse
             let mut client_resp = HttpResponse::build(response.status());
             for (key, value) in response.headers().iter() {
                 client_resp.insert_header((key.clone(), value.clone()));
             }
-            let body = response.bytes().await?;
+            let body = match response.bytes().await {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("Failed to read response body: {}", e);
+                    return Ok(HttpResponse::InternalServerError().finish());
+                }
+            };
             Ok(client_resp.body(body))
         }
         Err(e) => {
