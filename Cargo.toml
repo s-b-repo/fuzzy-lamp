@@ -10,7 +10,7 @@ sqlx = { version = "0.6", features = ["sqlite", "runtime-tokio-native-tls"] }
 tokio = { version = "1", features = ["full"] }
 rustls = "0.20"
 openssl = { version = "0.10", features = ["vendored"] }
-rustls-pemfile = "1"
+rustls-pemfile = "2"
 
 [[bin]]
 name = "fuzzy-lamp"
