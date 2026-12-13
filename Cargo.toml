@@ -4,9 +4,18 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-actix-web = "4"
+actix-web = { version = "4", features = ["rustls-0_20"] }
 reqwest = { version = "0.11", features = ["json"] }
 sqlx = { version = "0.6", features = ["sqlite", "runtime-tokio-native-tls"] }
 tokio = { version = "1", features = ["full"] }
 rustls = "0.20"
 openssl = { version = "0.10", features = ["vendored"] }
+rustls-pemfile = "1"
+
+[[bin]]
+name = "fuzzy-lamp"
+path = "fuzzy.rs"
+
+[[bin]]
+name = "fuzzy-beta"
+path = "fuzzy-beta.rs"

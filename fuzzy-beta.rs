@@ -1,8 +1,7 @@
 use actix_web::{web, App, HttpServer, HttpRequest, HttpResponse, Error, middleware};
 use reqwest::Client;
 use std::sync::Arc;
-use sqlx::{SqlitePool, Row};
-use actix_web::dev::Server;
+use sqlx::SqlitePool;
 use rustls::{Certificate, PrivateKey, ServerConfig};
 use std::fs::File;
 use std::io::{self, BufReader};
@@ -52,9 +51,17 @@ async fn forward_request(
 
     // Forward the request
     let forward_url = format!("https://your_target_server.com{}", req.uri());
-    let mut request_builder = app_state.client
+    // Convert actix headers into reqwest headers (distinct types)
+    let mut fwd_headers = reqwest::header::HeaderMap::new();
+    for (key, value) in req.headers().iter() {
+        let Ok(name) = reqwest::header::HeaderName::from_bytes(key.as_str().as_bytes()) else { continue };
+        let Ok(val) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) else { continue };
+        fwd_headers.insert(name, val);
+    }
+
+    let request_builder = app_state.client
         .request(req.method().clone(), &forward_url)
-        .headers(req.headers().clone());
+        .headers(fwd_headers);
 
     // Forward the body if present
     let request = if !body.is_empty() {
@@ -65,12 +72,18 @@ async fn forward_request(
 
     // Send the request and await the response
     match request.send().await {
-        Ok(mut response) => {
+        Ok(response) => {
             let mut client_resp = HttpResponse::build(response.status());
             for (key, value) in response.headers().iter() {
                 client_resp.insert_header((key.clone(), value.clone()));
             }
-            let body = response.bytes().await?;
+            let body = match response.bytes().await {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("Failed to read response body: {}", e);
+                    return Ok(HttpResponse::InternalServerError().finish());
+                }
+            };
             Ok(client_resp.body(body))
         }
         Err(e) => {
@@ -83,14 +96,17 @@ async fn forward_request(
 fn load_rustls_config() -> io::Result<ServerConfig> {
     let cert_file = &mut BufReader::new(File::open("cert.pem")?);
     let key_file = &mut BufReader::new(File::open("key.pem")?);
-    let cert_chain = rustls_pemfile::certs(cert_file)
-        .map(|mut certs| certs.drain(..).map(Certificate).collect())?;
-    let mut keys = rustls_pemfile::pkcs8_private_keys(key_file)?;
+    let cert_chain: Vec<Certificate> = rustls_pemfile::certs(cert_file)
+        .map(|certs| certs.into_iter().map(Certificate).collect())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let mut keys: Vec<PrivateKey> = rustls_pemfile::pkcs8_private_keys(key_file)
+        .map(|keys| keys.into_iter().map(PrivateKey).collect())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     
     let config = ServerConfig::builder()
         .with_safe_defaults()
         .with_no_client_auth()
-        .with_single_cert(cert_chain, PrivateKey(keys.remove(0)))
+        .with_single_cert(cert_chain, keys.remove(0))
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid certificate/key"))?;
     
     Ok(config)
